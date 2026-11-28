@@ -1,18 +1,21 @@
 import { Image } from 'expo-image';
 import { Stack } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  Alert,
   Animated,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
+  ScrollView,
+  ScrollViewInstance,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
-  View
+  View,
 } from 'react-native';
 
+import { ackReminder, Reminder, sendMessage, takeDueReminders } from '@/services/pam';
 
 const REMINDER_POLL_MS = 30_000;
 
@@ -22,11 +25,149 @@ export default function Index() {
   const [text, setText] = useState('');
   const [isDarkMode, setIsDarkMode] = useState(true);
   const [firstName, setFirstName] = useState('user');
-  const handleSubmit = () => {
-    if (text.trim() === '') return;
-    Alert.alert('Saved to Memory', `You submitted: "${text}"`);
-    setText(''); 
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [sending, setSending] = useState(false);
+  const [reminders, setReminders] = useState<Reminder[]>([]);
+  const [isListening, setIsListening] = useState(false);
+  const [hasStartedListening, setHasStartedListening] = useState(false);
+  const [isMicHovered, setIsMicHovered] = useState(false);
+
+  const messageList = useRef<ScrollViewInstance>(null);
+
+  // Animation values for pulsing and floating
+  const scaleAnim = useRef(new Animated.Value(1)).current;
+  const floatAnim = useRef(new Animated.Value(0)).current;
+
+  // Poll backend for due reminders
+  useEffect(() => {
+    const check = async () => {
+      try {
+        const due = await takeDueReminders();
+        setReminders((current) => [
+          ...current,
+          ...due.filter((r) => !current.some((c) => c.id === r.id)),
+        ]);
+      } catch {}
+    };
+    check();
+    const timer = setInterval(check, REMINDER_POLL_MS);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Logo idle and listening animations
+  useEffect(() => {
+    scaleAnim.stopAnimation();
+    floatAnim.stopAnimation();
+
+    if (isListening) {
+      Animated.loop(
+        Animated.parallel([
+          Animated.sequence([
+            Animated.timing(scaleAnim, {
+              toValue: 1.08,
+              duration: 500,
+              useNativeDriver: true,
+            }),
+            Animated.timing(scaleAnim, {
+              toValue: 0.98,
+              duration: 500,
+              useNativeDriver: true,
+            }),
+          ]),
+          Animated.sequence([
+            Animated.timing(floatAnim, {
+              toValue: -6,
+              duration: 500,
+              useNativeDriver: true,
+            }),
+            Animated.timing(floatAnim, {
+              toValue: 0,
+              duration: 500,
+              useNativeDriver: true,
+            }),
+          ]),
+        ])
+      ).start();
+    } else {
+      Animated.loop(
+        Animated.parallel([
+          Animated.sequence([
+            Animated.timing(scaleAnim, {
+              toValue: 1.02,
+              duration: 1800,
+              useNativeDriver: true,
+            }),
+            Animated.timing(scaleAnim, {
+              toValue: 1,
+              duration: 1800,
+              useNativeDriver: true,
+            }),
+          ]),
+          Animated.sequence([
+            Animated.timing(floatAnim, {
+              toValue: -3,
+              duration: 1800,
+              useNativeDriver: true,
+            }),
+            Animated.timing(floatAnim, {
+              toValue: 0,
+              duration: 1800,
+              useNativeDriver: true,
+            }),
+          ]),
+        ])
+      ).start();
+    }
+  }, [isListening, scaleAnim, floatAnim]);
+
+  const dismissReminder = (id: number) => {
+    setReminders((current) => current.filter((r) => r.id !== id));
+    ackReminder(id).catch(() => {});
   };
+
+  const handleToggleListening = () => {
+    if (!isListening) {
+      setHasStartedListening(true);
+    }
+    setIsListening(!isListening);
+  };
+
+  const handleSubmit = async () => {
+    const message = text.trim();
+    if (message === '' || sending) return;
+
+    Animated.sequence([
+      Animated.timing(scaleAnim, {
+        toValue: 1.18,
+        duration: 150,
+        useNativeDriver: true,
+      }),
+      Animated.spring(scaleAnim, {
+        toValue: 1,
+        friction: 4,
+        useNativeDriver: true,
+      }),
+    ]).start();
+
+    setText('');
+    setIsListening(false);
+    setSending(true);
+    setMessages((current) => [...current, { from: 'you', text: message }]);
+
+    try {
+      const reply = await sendMessage(message);
+      setMessages((current) => [...current, { from: 'pam', text: reply }]);
+    } catch {
+      setMessages((current) => [
+        ...current,
+        { from: 'pam', text: "Sorry, I can't reach PAM right now. Please try again." },
+      ]);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const reminder = reminders[0];
 
   const currentBgColor = isDarkMode ? '#060B26' : '#F0F3FA';
   const currentTextColor = isDarkMode ? '#ffffff' : '#0B132B';
@@ -51,14 +192,14 @@ export default function Index() {
         }}
       />
 
-      {/* Transparent Magenta/Purple App Banner Pulled Directly From Logo */}
-      {showBanner && (
-        <TouchableOpacity 
+      {/* Transparent Magenta/Purple App Banner Pulled Directly From Backend Reminders */}
+      {reminder && (
+        <TouchableOpacity
           style={[
-            styles.reminderBanner, 
-            { backgroundColor: isDarkMode ? 'rgba(161, 77, 255, 0.15)' : '#F2E6FF' }
-          ]} 
-          onPress={() => setShowBanner(false)}
+            styles.reminderBanner,
+            { backgroundColor: isDarkMode ? 'rgba(161, 77, 255, 0.15)' : '#F2E6FF' },
+          ]}
+          onPress={() => dismissReminder(reminder.id)}
           activeOpacity={0.9}
         >
           <View style={styles.bannerContent}>
@@ -143,9 +284,63 @@ export default function Index() {
               onSubmitEditing={handleSubmit}
               editable={!sending}
             />
-            
-            <TouchableOpacity 
-              style={[styles.button, { backgroundColor: currentButtonBg }]} 
+
+            {/* Microphone Button with Hover */}
+            <View style={styles.micWrapper}>
+              {isMicHovered && (
+                <View
+                  style={[
+                    styles.tooltipBadge,
+                    {
+                      backgroundColor: isDarkMode ? '#1A2352' : '#0B132B',
+                      borderColor: isListening ? '#00F0FF' : '#A14DFF',
+                    },
+                  ]}
+                >
+                  <Text numberOfLines={1} style={styles.tooltipText}>
+                    Voice Mode
+                  </Text>
+                </View>
+              )}
+
+              <Pressable
+                onPress={handleToggleListening}
+                onHoverIn={() => setIsMicHovered(true)}
+                onHoverOut={() => setIsMicHovered(false)}
+                style={({ pressed }) => [
+                  styles.micButton,
+                  {
+                    opacity: pressed ? 0.8 : 1,
+                    transform: [{ scale: isMicHovered ? 1.06 : 1 }],
+                    backgroundColor: isListening
+                      ? 'rgba(0, 240, 255, 0.18)'
+                      : isDarkMode
+                        ? 'rgba(161, 77, 255, 0.2)'
+                        : '#E6ECFF',
+                    borderColor: isListening || isMicHovered ? '#00F0FF' : '#A14DFF',
+                  },
+                ]}
+              >
+                <Image
+                  source={require('../../assets/images/mic.png')}
+                  style={[
+                    styles.micIcon,
+                    {
+                      tintColor:
+                        isListening || isMicHovered
+                          ? '#00F0FF'
+                          : isDarkMode
+                            ? '#E0C3FF'
+                            : '#4D61FC',
+                    },
+                  ]}
+                  contentFit="contain"
+                />
+              </Pressable>
+            </View>
+
+            <TouchableOpacity
+              style={[styles.button, { backgroundColor: currentButtonBg, opacity: sending ? 0.6 : 1 }]}
               onPress={handleSubmit}
               disabled={sending}
             >
@@ -154,6 +349,31 @@ export default function Index() {
           </View>
         </View>
 
+        {/* Live Chat History with PAM */}
+        {messages.length > 0 && (
+          <ScrollView
+            ref={messageList}
+            style={styles.messageList}
+            contentContainerStyle={styles.messageListContent}
+            onContentSizeChange={() => messageList.current?.scrollToEnd({ animated: true })}
+          >
+            {messages.map((m, i) => (
+              <View
+                key={i}
+                style={[
+                  styles.message,
+                  m.from === 'you'
+                    ? [styles.messageYou, { backgroundColor: currentButtonBg }]
+                    : [styles.messagePam, { backgroundColor: currentCardBg }],
+                ]}
+              >
+                <Text style={[styles.messageText, { color: m.from === 'you' ? '#ffffff' : currentTextColor }]}>
+                  {m.text}
+                </Text>
+              </View>
+            ))}
+          </ScrollView>
+        )}
       </View>
     </KeyboardAvoidingView>
   );
@@ -183,10 +403,10 @@ const styles = StyleSheet.create({
     top: Platform.OS === 'ios' ? 60 : 40,
     left: '4%',
     right: '4%',
-    borderWidth: 1.5, 
-    borderColor: 'rgba(161, 77, 255, 0.3)', 
+    borderWidth: 1.5,
+    borderColor: 'rgba(161, 77, 255, 0.3)',
     borderRadius: 16,
-    padding: 16, 
+    padding: 16,
     zIndex: 100,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
@@ -199,7 +419,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   bannerEmoji: {
-    fontSize: 24, 
+    fontSize: 24,
     marginRight: 12,
   },
   bannerTextContainer: {
@@ -207,47 +427,62 @@ const styles = StyleSheet.create({
   },
   bannerTitle: {
     fontSize: 12,
-    fontWeight: '900', 
+    fontWeight: '900',
     marginBottom: 2,
     letterSpacing: 0.7,
   },
   bannerDescription: {
-    fontSize: 16, 
-    fontWeight: 'bold', 
+    fontSize: 16,
+    fontWeight: 'bold',
     lineHeight: 22,
   },
   dismissText: {
-    fontSize: 18, 
+    fontSize: 18,
     fontWeight: '900',
     paddingLeft: 12,
   },
   innerContainer: {
     width: '90%',
-    maxWidth: 450,
+    maxWidth: 480,
     alignItems: 'center',
     paddingHorizontal: 20,
-    marginTop: 60, 
+    marginTop: 60,
   },
-  appLogo: {
+  logoContainer: {
     width: 130,
-    height: 130, 
-    marginBottom: 24,
+    height: 130,
+    marginBottom: 18,
     borderRadius: 28,
-    borderWidth: 1.5,
-    borderColor: 'rgba(77, 97, 252, 0.4)', 
-    shadowColor: '#A14DFF', 
+    borderWidth: 2,
+    overflow: 'hidden',
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.6,
-    shadowRadius: 14, 
+    shadowRadius: 14,
     elevation: 8,
   },
+  appLogo: {
+    width: '100%',
+    height: '100%',
+  },
+  listeningLabel: {
+    color: '#00F0FF',
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+    marginBottom: 16,
+    textTransform: 'uppercase',
+  },
   greeting: {
-    fontSize: 21, 
+    fontSize: 21,
     textAlign: 'center',
     marginBottom: 28,
     lineHeight: 28,
     fontWeight: '400',
-    fontFamily: Platform.OS === 'ios' ? 'System' : 'sans-serif-light',
+    fontFamily: Platform.select({
+      ios: 'System',
+      android: 'sans-serif-light',
+      web: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
+    }),
     letterSpacing: -0.2,
   },
   boldHighlight: {
@@ -255,9 +490,10 @@ const styles = StyleSheet.create({
   },
   inputCard: {
     width: '100%',
-    padding: 20,
+    padding: 18,
     borderRadius: 24,
     alignItems: 'center',
+    overflow: 'visible',
   },
   formRow: {
     flexDirection: 'row',
@@ -270,19 +506,83 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     fontSize: 16,
     borderWidth: 1.5,
-    borderRadius: 25, 
-    marginRight: 10,
+    borderRadius: 25,
+    marginRight: 8,
+  },
+  micWrapper: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 8,
+    position: 'relative',
+  },
+  tooltipBadge: {
+    position: 'absolute',
+    top: -38,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    zIndex: 20,
+    minWidth: 105,
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
+    elevation: 5,
+  },
+  tooltipText: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.3,
+  },
+  micButton: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    borderWidth: 1.5,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  micIcon: {
+    width: 22,
+    height: 22,
   },
   button: {
     height: 50,
-    paddingHorizontal: 22,
+    paddingHorizontal: 20,
     justifyContent: 'center',
     alignItems: 'center',
-    borderRadius: 25, 
+    borderRadius: 25,
   },
   buttonText: {
     fontSize: 15,
     fontWeight: 'bold',
     color: '#ffffff',
+  },
+  messageList: {
+    width: '100%',
+    maxHeight: 280,
+    marginTop: 16,
+  },
+  messageListContent: {
+    gap: 8,
+  },
+  message: {
+    maxWidth: '85%',
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 18,
+  },
+  messageYou: {
+    alignSelf: 'flex-end',
+  },
+  messagePam: {
+    alignSelf: 'flex-start',
+  },
+  messageText: {
+    fontSize: 16,
+    lineHeight: 22,
   },
 });
