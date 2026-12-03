@@ -53,6 +53,7 @@ def connect_db():
 #Testendpoint
 @app.get("/")
 def home():
+    
     return {"message": "PAM Backend is running!"}
 
 
