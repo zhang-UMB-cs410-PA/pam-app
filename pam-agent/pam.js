@@ -106,6 +106,15 @@ REVIEW
 // ---------- Conversations ----------
 
 const conversations = new Map();
+const MAX_TURNS_KEPT = 10;
+
+// Every turn resends the whole history, so cap it to keep replies fast in long sessions.
+// Cut only at a user message, so a tool call is never separated from its result.
+function trimHistory(history) {
+  const userTurns = history.flatMap((item, index) => (item.role === "user" ? [index] : []));
+  if (userTurns.length <= MAX_TURNS_KEPT) return history;
+  return history.slice(userTurns[userTurns.length - MAX_TURNS_KEPT]);
+}
 
 export function chat(userId, text) {
   const conversation = conversations.get(userId) ?? { history: [], queue: Promise.resolve() };
@@ -113,7 +122,7 @@ export function chat(userId, text) {
 
   const turn = conversation.queue.then(async () => {
     const result = await run(agent, [...conversation.history, { role: "user", content: text }]);
-    conversation.history = result.history;
+    conversation.history = trimHistory(result.history);
     return result.finalOutput;
   });
   conversation.queue = turn.catch(() => {});

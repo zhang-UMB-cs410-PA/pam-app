@@ -32,6 +32,12 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
         }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "PAM listens when you tap the microphone so you can talk instead of typing."
+        }
       ]
     ],
     "experiments": {
