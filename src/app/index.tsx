@@ -220,7 +220,11 @@ export default function Index() {
       )}
 
       {/* Theme Toggle Button */}
-      <View style={styles.toggleRow}>
+      <View style={[styles.toggleRow,
+        {
+          top: reminder ? (Platform.OS === 'ios' ? 160 : 140) : (Platform.OS === 'ios' ? 60 : 40),
+        },
+      ]}>
         <TouchableOpacity
           style={[
             styles.toggleButton,
@@ -323,17 +327,7 @@ export default function Index() {
               >
                 <Image
                   source={require('../../assets/images/mic.png')}
-                  style={[
-                    styles.micIcon,
-                    {
-                      tintColor:
-                        isListening || isMicHovered
-                          ? '#00F0FF'
-                          : isDarkMode
-                            ? '#E0C3FF'
-                            : '#4D61FC',
-                    },
-                  ]}
+                  style={styles.micIcon}
                   contentFit="contain"
                 />
               </Pressable>
@@ -387,7 +381,6 @@ const styles = StyleSheet.create({
   },
   toggleRow: {
     position: 'absolute',
-    top: Platform.OS === 'ios' ? 160 : 140,
     right: 20,
     zIndex: 10,
   },
@@ -502,6 +495,7 @@ const styles = StyleSheet.create({
   },
   input: {
     flex: 1,
+    minWidth:0,
     height: 50,
     paddingHorizontal: 16,
     fontSize: 16,
@@ -510,6 +504,7 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   micWrapper: {
+    flexShrink: 0,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 8,
