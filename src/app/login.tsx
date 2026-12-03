@@ -1,7 +1,6 @@
-import { AntDesign, Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { Stack, useRouter } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Animated,
   KeyboardAvoidingView,
@@ -26,34 +25,36 @@ export default function LoginScreen() {
   const [errorMessage, setErrorMessage] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const scaleAnim = useRef(new Animated.Value(1)).current;
-  const floatAnim = useRef(new Animated.Value(0)).current;
+  // Subtle floating & breathing animation matching the home screen logo
+  const [scaleAnim] = useState(() => new Animated.Value(1));
+  const [floatAnim] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
+    const useNative = Platform.OS !== 'web';
     const loop = Animated.loop(
       Animated.parallel([
         Animated.sequence([
           Animated.timing(scaleAnim, {
             toValue: 1.02,
             duration: 1800,
-            useNativeDriver: true,
+            useNativeDriver: useNative,
           }),
           Animated.timing(scaleAnim, {
             toValue: 1,
             duration: 1800,
-            useNativeDriver: true,
+            useNativeDriver: useNative,
           }),
         ]),
         Animated.sequence([
           Animated.timing(floatAnim, {
             toValue: -3,
             duration: 1800,
-            useNativeDriver: true,
+            useNativeDriver: useNative,
           }),
           Animated.timing(floatAnim, {
             toValue: 0,
             duration: 1800,
-            useNativeDriver: true,
+            useNativeDriver: useNative,
           }),
         ]),
       ])
@@ -217,7 +218,9 @@ export default function LoginScreen() {
                 disabled={loading}
                 activeOpacity={0.85}
               >
-                <AntDesign name="google" size={20} color="#4285F4" style={styles.socialIcon} />
+                <Text style={[styles.socialIcon, { color: '#4285F4', fontSize: 18, fontWeight: '900' }]}>
+                  G
+                </Text>
                 <Text style={[styles.socialButtonText, { color: '#0B132B' }]}>
                   Continue with Google
                 </Text>
@@ -237,7 +240,9 @@ export default function LoginScreen() {
                 disabled={loading}
                 activeOpacity={0.85}
               >
-                <Ionicons name="logo-apple" size={20} color="#FFFFFF" style={styles.socialIcon} />
+                <Text style={[styles.socialIcon, { color: '#FFFFFF', fontSize: 18 }]}>
+                  
+                </Text>
                 <Text style={[styles.socialButtonText, { color: '#FFFFFF' }]}>
                   Continue with Apple
                 </Text>
