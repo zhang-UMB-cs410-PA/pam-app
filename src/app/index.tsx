@@ -1,3 +1,9 @@
+import {
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+} from 'expo-audio';
 import { Image } from 'expo-image';
 import { Stack } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
@@ -15,7 +21,7 @@ import {
   View,
 } from 'react-native';
 
-import { ackReminder, Reminder, sendMessage, takeDueReminders } from '@/services/pam';
+import { ackReminder, Reminder, sendMessage, sendVoice, takeDueReminders } from '@/services/pam';
 
 const REMINDER_POLL_MS = 30_000;
 
@@ -28,15 +34,26 @@ export default function Index() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [sending, setSending] = useState(false);
   const [reminders, setReminders] = useState<Reminder[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isListening, setIsListening] = useState(false);
   const [hasStartedListening, setHasStartedListening] = useState(false);
   const [isMicHovered, setIsMicHovered] = useState(false);
 
   const messageList = useRef<ScrollViewInstance>(null);
 
+  // Mono speech: the HIGH_QUALITY preset is AAC/.m4a on iOS and Android and WebM on web,
+  // all formats the agent's transcription accepts.
+  const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, numberOfChannels: 1, bitRate: 64000 });
+
   // Animation values for pulsing and floating
   const scaleAnim = useRef(new Animated.Value(1)).current;
   const floatAnim = useRef(new Animated.Value(0)).current;
+
+  // Ask for the microphone as soon as the screen opens, so the first mic tap starts recording.
+  useEffect(() => {
+    requestRecordingPermissionsAsync().catch(() => {});
+  }, []);
 
   // Poll backend for due reminders
   useEffect(() => {
@@ -125,11 +142,69 @@ export default function Index() {
     ackReminder(id).catch(() => {});
   };
 
-  const handleToggleListening = () => {
-    if (!isListening) {
-      setHasStartedListening(true);
+  // A system notice, shown as a banner rather than a chat message from PAM. Hides after a few seconds.
+  const showNotice = (message: string) => {
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    setNotice(message);
+    noticeTimer.current = setTimeout(() => setNotice(null), 6000);
+  };
+  useEffect(() => () => {
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+  }, []);
+
+  const addPamMessage = (reply: string) =>
+    setMessages((current) => [...current, { from: 'pam', text: reply }]);
+
+  const startListening = async () => {
+    const permission = await requestRecordingPermissionsAsync();
+    if (!permission.granted) {
+      showNotice('Microphone access is off. Allow it in your settings to talk to PAM, or type instead.');
+      return;
     }
-    setIsListening(!isListening);
+
+    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+    await recorder.prepareToRecordAsync();
+    recorder.record();
+    setHasStartedListening(true);
+    setIsListening(true);
+  };
+
+  // Stops the recorder and returns the recording's URI.
+  const stopRecording = async () => {
+    setIsListening(false);
+    await recorder.stop();
+    // Leave recording mode so iOS routes other sound back to the speaker, not the earpiece.
+    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+    return recorder.uri;
+  };
+
+  const finishListening = async () => {
+    const uri = await stopRecording();
+    if (!uri) return;
+
+    setSending(true);
+    try {
+      const { transcript, reply } = await sendVoice(uri);
+      setMessages((current) => [
+        ...current,
+        ...(transcript ? [{ from: 'you' as const, text: transcript }] : []),
+        { from: 'pam', text: reply },
+      ]);
+    } catch {
+      addPamMessage("Sorry, I can't reach PAM right now. Please try again.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleToggleListening = async () => {
+    if (sending) return;
+    try {
+      await (isListening ? finishListening() : startListening());
+    } catch {
+      setIsListening(false);
+      showNotice("The microphone couldn't start. You can type instead.");
+    }
   };
 
   const handleSubmit = async () => {
@@ -150,7 +225,8 @@ export default function Index() {
     ]).start();
 
     setText('');
-    setIsListening(false);
+    // Typing while the mic is on sends the typed text and throws the recording away.
+    if (isListening) await stopRecording().catch(() => {});
     setSending(true);
     setMessages((current) => [...current, { from: 'you', text: message }]);
 
@@ -216,6 +292,22 @@ export default function Index() {
               ✕
             </Text>
           </View>
+        </TouchableOpacity>
+      )}
+
+      {/* System notice (e.g. microphone problems): not a message from PAM */}
+      {notice && (
+        <TouchableOpacity
+          style={[
+            styles.noticeBanner,
+            { backgroundColor: isDarkMode ? '#1A2352' : '#0B132B' },
+          ]}
+          onPress={() => setNotice(null)}
+          activeOpacity={0.9}
+          accessibilityRole="alert"
+        >
+          <Text style={styles.noticeText}>{notice}</Text>
+          <Text style={styles.noticeDismiss}>✕</Text>
         </TouchableOpacity>
       )}
 
@@ -390,6 +482,40 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.05)',
+  },
+  noticeBanner: {
+    position: 'absolute',
+    bottom: Platform.OS === 'ios' ? 48 : 32,
+    left: '4%',
+    right: '4%',
+    maxWidth: 480,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.15)',
+    borderRadius: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    zIndex: 100,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
+    elevation: 5,
+  },
+  noticeText: {
+    flex: 1,
+    color: '#ffffff',
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  noticeDismiss: {
+    color: '#ffffff',
+    opacity: 0.7,
+    fontSize: 16,
+    fontWeight: '900',
+    paddingLeft: 12,
   },
   reminderBanner: {
     position: 'absolute',
