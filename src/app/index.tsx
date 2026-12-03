@@ -1,14 +1,15 @@
-import React, { useState } from 'react';
-import { 
-  StyleSheet, 
-  Text, 
-  View, 
-  TextInput, 
-  TouchableOpacity, 
-  KeyboardAvoidingView, 
+import { useState } from 'react';
+import {
+  Alert,
+  KeyboardAvoidingView,
   Platform,
-  Alert 
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View
 } from 'react-native';
+
 
 export default function Index() {
   const [text, setText] = useState('');
@@ -47,6 +48,7 @@ export default function Index() {
     </KeyboardAvoidingView>
   );
 }
+
 
 const styles = StyleSheet.create({
   container: {
