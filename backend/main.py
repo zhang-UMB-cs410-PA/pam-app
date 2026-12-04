@@ -229,7 +229,7 @@ def create_memory(memory: MemoryCreate):
                 event_at,
                 embedding
             )
-            VALUES (%s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
             RETURNING id
         """, (
             USER_ID,
