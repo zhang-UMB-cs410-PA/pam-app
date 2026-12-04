@@ -1,3 +1,5 @@
+import { File } from 'expo-file-system';
+import { fetch as expoFetch } from 'expo/fetch';
 import { Platform } from 'react-native';
 
 const AGENT_URL = process.env.EXPO_PUBLIC_PAM_AGENT_URL ?? 'http://localhost:8787';
@@ -32,11 +34,15 @@ export async function sendVoice(recordingUri: string): Promise<VoiceReply> {
     const blob = await (await fetch(recordingUri)).blob();
     form.append('audio', blob, blob.type.includes('mp4') ? 'voice.m4a' : 'voice.webm');
   } else {
-    // React Native's FormData uploads a local file from { uri, name, type }.
-    form.append('audio', { uri: recordingUri, name: 'voice.m4a', type: 'audio/mp4' } as unknown as Blob);
+    // Use Expo's File implementation for native audio uploads.
+    const audioFile = new File(recordingUri);
+    form.append('audio', audioFile);
   }
 
-  const response = await fetch(`${AGENT_URL}/voice`, { method: 'POST', body: form });
+  const response = await expoFetch(`${AGENT_URL}/voice`, {
+    method: 'POST',
+    body: form,
+  });
   if (!response.ok) throw new Error(`PAM agent ${response.status}`);
   return response.json();
 }
