@@ -83,7 +83,7 @@ export default function LoginScreen() {
     try {
       // TODO: Connect to Supabase Auth (supabase.auth.signInWithPassword / signUp)
       await new Promise((resolve) => setTimeout(resolve, 500));
-      router.replace('/');
+      router.replace('/chat');
     } catch {
       setErrorMessage('Unable to sign in right now. Please try again.');
     } finally {
@@ -98,7 +98,7 @@ export default function LoginScreen() {
       // TODO: Connect to Supabase Google OAuth:
       // await supabase.auth.signInWithOAuth({ provider: 'google' });
       await new Promise((resolve) => setTimeout(resolve, 500));
-      router.replace('/');
+      router.replace('/chat');
     } catch {
       setErrorMessage('Google sign-in failed. Please try again.');
     } finally {
@@ -113,7 +113,7 @@ export default function LoginScreen() {
       // TODO: Connect to Supabase Apple OAuth:
       // await supabase.auth.signInWithOAuth({ provider: 'apple' });
       await new Promise((resolve) => setTimeout(resolve, 500));
-      router.replace('/');
+      router.replace('/chat');
     } catch {
       setErrorMessage('Apple sign-in failed. Please try again.');
     } finally {

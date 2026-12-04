@@ -1,8 +1,48 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
+import { loadEnvFile } from 'node:process';
 
 const root = join(import.meta.dirname, '..');
+// Load optional developer-specific settings.
+const localEnvPath = join(root, '.env.local');
+
+if (existsSync(localEnvPath)) {
+  loadEnvFile(localEnvPath);
+}
+
+function getLocalIP() {
+  const interfaces = networkInterfaces();
+  const candidates = [];
+
+  for (const [name, addresses] of Object.entries(interfaces)) {
+    for (const address of addresses ?? []) {
+      if (
+        address.family === 'IPv4' &&
+        !address.internal &&
+        !address.address.startsWith('169.254.')
+      ) {
+        candidates.push({ name, ip: address.address });
+      }
+    }
+  }
+
+  // Prefer a physical Wi-Fi or Ethernet adapter.
+  const preferred = candidates.find(
+    ({ name }) => /wi-fi|wifi|wlan|ethernet|en0/i.test(name)
+  );
+
+  return preferred?.ip ?? candidates[0]?.ip ?? null;
+}
+
+const localIP = getLocalIP();
+
+const agentURL =
+  process.env.EXPO_PUBLIC_PAM_AGENT_URL ??
+  (localIP ? `http://${localIP}:8787` : 'http://localhost:8787');
+
+console.log(`[dev] PAM agent URL: ${agentURL}`);
 const windows = process.platform === 'win32';
 const uvicorn = join(root, 'backend', '.venv', windows ? 'Scripts' : 'bin', windows ? 'uvicorn.exe' : 'uvicorn');
 
@@ -36,9 +76,10 @@ function prefixed(name, stream, output) {
   });
 }
 
-function start(name, command, args, cwd, interactive = false) {
+function start(name, command, args, cwd, interactive = false, env = process.env) {
   const child = spawn(command, args, {
     cwd,
+    env,
     stdio: interactive ? 'inherit' : ['ignore', 'pipe', 'pipe'],
   });
   if (!interactive) {
@@ -64,4 +105,14 @@ process.on('SIGTERM', () => stop());
 
 start('api', uvicorn, ['main:app', '--reload'], join(root, 'backend'));
 start('agent', process.execPath, ['--env-file=.env', 'server.js'], join(root, 'pam-agent'));
-start('expo', process.execPath, [join(root, 'node_modules', 'expo', 'bin', 'cli'), 'start', ...process.argv.slice(2)], root, true);
+start(
+  'expo',
+  process.execPath,
+  [join(root, 'node_modules', 'expo', 'bin', 'cli'), 'start', ...process.argv.slice(2)],
+  root,
+  true,
+  {
+    ...process.env,
+    EXPO_PUBLIC_PAM_AGENT_URL: agentURL,
+  }
+);
