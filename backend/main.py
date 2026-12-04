@@ -13,11 +13,32 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import AwareDatetime, BaseModel, Field, field_serializer
+from functools import lru_cache
+from pgvector import Vector
+from pgvector.psycopg import register_vector
 
 load_dotenv()
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 USER_ID = os.getenv("PAM_TEST_USER_ID")
+
+ENABLE_EMBEDDINGS = (
+    os.getenv("PAM_ENABLE_EMBEDDINGS", "true").lower() == "true"
+)
+
+@lru_cache(maxsize=1)
+def get_embedding_model():
+    from sentence_transformers import SentenceTransformer
+    return SentenceTransformer("all-MiniLM-L6-v2")
+
+
+def create_embedding(text: str):
+    model = get_embedding_model()
+    numbers = model.encode(
+        text,
+        normalize_embeddings=True
+    )
+    return Vector(numbers)
 
 ACK_TIMEOUT = timedelta(minutes=5)
 STALE_EVENT_AGE = timedelta(hours=1)
@@ -43,6 +64,9 @@ class MemoryUpdate(BaseModel):
     location: str | None = None
     event_at: AwareDatetime | None = None
     remind_at: AwareDatetime | None = None
+
+class MemorySearch(BaseModel):
+    question: str = Field(min_length=1)
 
 
 class Memory(BaseModel):
@@ -86,6 +110,7 @@ async def lifespan(app):
         min_size=1,
         max_size=5,
         kwargs={"row_factory": dict_row, "prepare_threshold": None},
+        configure=register_vector,
         open=True,
     )
     yield
@@ -192,6 +217,7 @@ def get_memories():
 
 @app.post("/memories", status_code=201)
 def create_memory(memory: MemoryCreate):
+    embedding = create_embedding(memory.content) if ENABLE_EMBEDDINGS else None
     with pool.connection() as conn, conn.cursor() as cursor:
         cursor.execute("""
             INSERT INTO public.memories (
@@ -200,9 +226,10 @@ def create_memory(memory: MemoryCreate):
                 content,
                 person_name,
                 location,
-                event_at
+                event_at,
+                embedding
             )
-            VALUES (%s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
             RETURNING id
         """, (
             USER_ID,
@@ -210,7 +237,8 @@ def create_memory(memory: MemoryCreate):
             memory.content,
             memory.person_name,
             memory.location,
-            memory.event_at
+            memory.event_at,
+            embedding
         ))
         memory_id = cursor.fetchone()["id"]
 
@@ -225,6 +253,12 @@ def update_memory(memory_id: int, changes: MemoryUpdate):
         raise HTTPException(status_code=400, detail="Send at least one field to change.")
 
     columns = {name: value for name, value in fields.items() if name != "remind_at"}
+    if "content" in fields:
+        columns["embedding"] = (
+            create_embedding(fields["content"])
+            if ENABLE_EMBEDDINGS
+            else None
+        )
 
     with pool.connection() as conn, conn.cursor() as cursor:
         if not find_memory(cursor, memory_id):
@@ -245,6 +279,38 @@ def update_memory(memory_id: int, changes: MemoryUpdate):
 
         return memory_response(find_memory(cursor, memory_id), warning)
 
+@app.post("/memories/search")
+def search_memories(search: MemorySearch):
+
+    if not ENABLE_EMBEDDINGS:
+        raise HTTPException(
+            status_code=503,
+            detail="Memory search is disabled."
+            )
+
+    embedding = create_embedding(search.question)
+
+    with pool.connection() as conn, conn.cursor() as cursor:
+        cursor.execute("""
+            SELECT id, content
+            FROM public.memories
+            WHERE user_id = %s
+                AND embedding IS NOT NULL
+            ORDER BY embedding <-> %s
+            LIMIT 3
+        """, (USER_ID, embedding))
+
+        results = cursor.fetchall()
+
+    return {
+        "matches": [
+            {
+                "id": row["id"],
+                "content": row["content"]
+            }
+            for row in results
+        ]
+    }
 
 @app.delete("/memories/{memory_id}", status_code=204)
 def delete_memory(memory_id: int):
