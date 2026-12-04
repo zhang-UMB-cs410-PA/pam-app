@@ -3,3 +3,5 @@ uvicorn[standard]~=0.54
 psycopg[binary]~=3.3
 psycopg-pool~=3.3
 python-dotenv~=1.2
+sentence-transformers
+pgvector
