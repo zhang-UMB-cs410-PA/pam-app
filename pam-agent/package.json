@@ -4,7 +4,9 @@
     "node": ">=22"
   },
   "scripts": {
-    "start": "node --env-file=.env server.js"
+    "start": "node --env-file=.env server.js",
+    "test": "node --test",
+    "eval": "node --env-file=.env eval/cues.mjs"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.6",

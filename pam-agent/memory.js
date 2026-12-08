@@ -73,3 +73,13 @@ export async function takeDueReminders() {
 export async function ackReminder(id) {
   return (await call("POST", `/reminders/${id}/ack`)) !== undefined;
 }
+
+// ---------- Cue events ----------
+
+export async function addCueEvent(fields) {
+  return call("POST", "/cue-events", fields);
+}
+
+export async function getCueEvents() {
+  return call("GET", "/cue-events");
+}

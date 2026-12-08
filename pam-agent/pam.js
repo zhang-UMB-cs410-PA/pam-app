@@ -1,6 +1,7 @@
 import { Agent, run, tool } from "@openai/agents";
 import { z } from "zod";
-import { getMemories, addMemory, updateMemory, deleteMemory, InvalidInput } from "./memory.js";
+import { getMemories, addMemory, updateMemory, deleteMemory, addCueEvent, InvalidInput } from "./memory.js";
+import { HintError, HintRounds } from "./hints.js";
 
 const MODEL = process.env.PAM_MODEL ?? "gpt-5.6";
 const REQUIRED_ENV = ["OPENAI_API_KEY"];
@@ -64,6 +65,49 @@ const deleteMemoryTool = tool({
   errorFunction: toolError,
 });
 
+function hintTool(name, description, parameters, execute) {
+  return tool({
+    name,
+    description,
+    parameters,
+    execute: (fields, runContext) => execute(runContext.context.hints, fields),
+    errorFunction: (context, error) => (error instanceof HintError ? error.message : toolError(context, error)),
+  });
+}
+
+const hintTools = [
+  hintTool(
+    "start_hint_round",
+    "The user forgot something. Starts a round of hints and returns the first one.",
+    z.object({
+      memory_id: z.number().int().describe("The stored memory that holds the answer"),
+      question: z.string().describe('What they are trying to remember, e.g. "Who did I meet at the community center?"'),
+      answer: z.string().min(1).describe('The exact thing they forgot, as stored, e.g. "Susan"'),
+      context_hint: z.string().describe("Hint 1: when or where, without the answer"),
+      detail_hint: z.string().describe("Hint 2: a related detail, without the answer"),
+      partial_hint: z.string().describe('Hint 3: part of the answer, e.g. "Her name starts with S."'),
+    }),
+    async (hints, fields) => {
+      const memories = await getMemories();
+      return memories.some((memory) => memory.id === fields.memory_id) ? hints.start(fields) : "No memory with that id.";
+    },
+  ),
+  hintTool("next_hint", "The user wants another hint or still does not know.", z.object({}), (hints) => hints.next()),
+  hintTool(
+    "check_guess",
+    "The user guessed.",
+    z.object({
+      guess: z.string(),
+      is_variant: z.boolean().describe('True if the guess is a nickname or misspelling of the answer, e.g. "Sue" for "Susan"'),
+    }),
+    (hints, { guess, is_variant }) => hints.guess(guess, is_variant),
+  ),
+  hintTool("reveal_answer", 'The user said "just tell me" or is frustrated.', z.object({}), (hints) => hints.reveal()),
+  hintTool("end_hint_round", "The user moved on to something else.", z.object({}), async (hints) =>
+    (await hints.end("abandoned")) ? "Ended." : "No round was open.",
+  ),
+];
+
 // ---------- Agent ----------
 
 const agent = new Agent({
@@ -86,21 +130,19 @@ REMEMBER FOR ME
 - After saving, say back what you saved.
 
 HELP ME REMEMBER
-- To answer questions, call list_memories and look for the answer.
-- If the user says they forgot something, do not give the answer at once. Give one hint per turn
-  about the exact thing they forgot, each stronger than the last. Never repeat a detail the user
-  already mentioned. Example for a forgotten person: (1) how they know the person or where they
-  met, (2) a detail about the person, (3) the first letter of the name, (4) the full name.
-  Ask "Would you like another hint?" each time.
-- If the user guesses, check the guess against the stored memory exactly. If it is right, say so.
-  If it is close but not exact (like a nickname), say it is close and give the exact answer.
-  If it is wrong, say so kindly and give the next hint.
-- If the user asks directly or says "just tell me", answer right away.
+- To answer a direct question, call list_memories and answer from what is stored.
+- If nothing matches exactly, say so. If something close exists, ask whether they mean it
+  ("Do you mean your coffee last Friday?") without saying the detail they are asking for.
+- If the user says they forgot something, call start_hint_round. While a round is open, never say
+  the answer unless a tool returns it, and answer every message with a tool:
+  another hint or "I don't know" -> next_hint; a guess -> check_guess;
+  "just tell me" -> reveal_answer; a different topic -> end_hint_round, then answer it.
+- Say what the tool returns in your own words. A guess verdict of "close" means say the exact answer.
 
 REVIEW
 - If asked what is saved, list the memories plainly.
 - Use update_memory or delete_memory to correct or remove a memory.`,
-  tools: [saveMemoryTool, listMemoriesTool, updateMemoryTool, deleteMemoryTool],
+  tools: [saveMemoryTool, listMemoriesTool, updateMemoryTool, deleteMemoryTool, ...hintTools],
 });
 
 // ---------- Conversations ----------
@@ -117,11 +159,15 @@ function trimHistory(history) {
 }
 
 export function chat(userId, text) {
-  const conversation = conversations.get(userId) ?? { history: [], queue: Promise.resolve() };
+  const conversation = conversations.get(userId) ?? {
+    history: [],
+    queue: Promise.resolve(),
+    hints: new HintRounds(addCueEvent),
+  };
   conversations.set(userId, conversation);
 
   const turn = conversation.queue.then(async () => {
-    const result = await run(agent, [...conversation.history, { role: "user", content: text }]);
+    const result = await run(agent, [...conversation.history, { role: "user", content: text }], { context: conversation });
     conversation.history = trimHistory(result.history);
     return result.finalOutput;
   });
