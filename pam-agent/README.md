@@ -5,6 +5,7 @@ The PAM memory companion. Tell PAM things to remember, ask it to help you recall
 - `pam.js`: the agent and its tools
 - `server.js`: HTTP API for the Expo app
 - `memory.js`: client for the Memory API in `backend/`
+- `hints.js`: hint rounds for Help Me Remember: hint order, guess checking, and cue logging
 - `speech.js`: speech-to-text and text-to-speech for voice mode
 
 ## Setup
@@ -20,6 +21,16 @@ Requires Node 22+ (`nvm use`).
 ```
 npm start      # API server on http://localhost:8787
 ```
+
+## Test
+
+```
+npm test                                          # hint round logic, no network
+PAM_API_URL=http://127.0.0.1:8012 npm run eval 3  # scripted conversations, 3 runs each
+```
+
+`npm run eval` talks to OpenAI and creates and deletes memories, so point `PAM_API_URL` at a
+backend on a throwaway database (see `backend/README.md`), never the shared one.
 
 ## API
 

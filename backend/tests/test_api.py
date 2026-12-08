@@ -35,14 +35,15 @@ def sql(query, params=()):
 
 @pytest.fixture(scope="session", autouse=True)
 def schema():
-    sql("DROP TABLE IF EXISTS public.reminders, public.memories CASCADE")
+    sql("DROP TABLE IF EXISTS public.cue_events, public.reminders, public.memories CASCADE")
     sql((SCHEMA / "Create_Memory_Tables.sql").read_text())
     sql((SCHEMA / "002_reminder_delivery_and_memory_types.sql").read_text())
+    sql((SCHEMA / "003_cue_events.sql").read_text())
 
 
 @pytest.fixture
 def client():
-    sql("TRUNCATE public.reminders, public.memories")
+    sql("TRUNCATE public.cue_events, public.reminders, public.memories")
     with TestClient(main.app) as client:
         yield client
 
@@ -242,7 +243,7 @@ def test_overlapping_take_due_calls_share_nothing(client):
 
     with ThreadPoolExecutor(max_workers=8) as executor:
         for _ in range(20):
-            sql("TRUNCATE public.reminders, public.memories")
+            sql("TRUNCATE public.cue_events, public.reminders, public.memories")
             for i in range(5):
                 memory = save(client, content=f"Reminder {i}", remind_at=iso(timedelta(days=1)))
                 make_due(memory["id"], timedelta(minutes=1))
@@ -250,3 +251,47 @@ def test_overlapping_take_due_calls_share_nothing(client):
             batches = list(executor.map(lambda _: take(client), range(8)))
             ids = [r["id"] for batch in batches for r in batch]
             assert len(ids) == 5 and len(set(ids)) == 5
+
+
+# ---------- Cue events ----------
+
+def log_cue(client, memory_id, **fields):
+    body = {"memory_id": memory_id, "question": "Who did I meet at the community center?",
+            "max_level_reached": 2, "resolved_by": "user_recalled", **fields}
+    return client.post("/cue-events", json=body)
+
+
+def test_cue_event_is_logged_and_listed_for_its_user_only(client):
+    memory = save(client, memory_type="person", content="Susan teaches yoga.")
+    sql("INSERT INTO public.cue_events (user_id, question, max_level_reached, resolved_by) "
+        "VALUES (%s, 'Theirs', 1, 'abandoned')", (OTHER_USER,))
+    response = log_cue(client, memory["id"])
+    assert response.status_code == 201, response.text
+    assert client.get("/cue-events").json() == [response.json()]
+
+
+@pytest.mark.parametrize("fields", [
+    {"max_level_reached": 0},
+    {"max_level_reached": 5},
+    {"resolved_by": "gave_up"},
+    {"question": ""},
+])
+def test_invalid_cue_event_is_rejected(client, fields):
+    memory = save(client)
+    assert log_cue(client, memory["id"], **fields).status_code == 422
+
+
+def test_cue_event_for_other_users_memory_is_not_found(client):
+    [(other_id,)] = sql(
+        "INSERT INTO public.memories (user_id, memory_type, content) VALUES (%s, 'fact', 'Theirs') RETURNING id",
+        (OTHER_USER,),
+    )
+    assert log_cue(client, other_id).status_code == 404
+
+
+def test_deleting_memory_keeps_its_cue_events(client):
+    memory = save(client, memory_type="person", content="Susan teaches yoga.")
+    log_cue(client, memory["id"])
+    client.delete(f"/memories/{memory['id']}")
+    [event] = client.get("/cue-events").json()
+    assert event["memory_id"] is None
