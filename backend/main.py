@@ -69,6 +69,13 @@ class MemorySearch(BaseModel):
     question: str = Field(min_length=1)
 
 
+class CueEventCreate(BaseModel):
+    memory_id: int
+    question: str = Field(min_length=1)
+    max_level_reached: int = Field(ge=1, le=4)
+    resolved_by: Literal["user_recalled", "answer_given", "abandoned"]
+
+
 class Memory(BaseModel):
     id: int
     memory_type: str
@@ -367,3 +374,33 @@ def ack_reminder(reminder_id: int):
         if not cursor.fetchone():
             raise HTTPException(status_code=404, detail="No reminder with that id.")
     return Response(status_code=204)
+
+
+# ---------- Cue events ----------
+
+CUE_EVENT_COLUMNS = "id, memory_id, question, max_level_reached, resolved_by, created_at"
+
+
+@app.post("/cue-events", status_code=201)
+def create_cue_event(event: CueEventCreate):
+    with pool.connection() as conn, conn.cursor() as cursor:
+        if not find_memory(cursor, event.memory_id):
+            raise HTTPException(status_code=404, detail="No memory with that id.")
+        cursor.execute(f"""
+            INSERT INTO public.cue_events (user_id, memory_id, question, max_level_reached, resolved_by)
+            VALUES (%s, %s, %s, %s, %s)
+            RETURNING {CUE_EVENT_COLUMNS}
+        """, (USER_ID, event.memory_id, event.question, event.max_level_reached, event.resolved_by))
+        return cursor.fetchone()
+
+
+@app.get("/cue-events")
+def get_cue_events():
+    with pool.connection() as conn, conn.cursor() as cursor:
+        cursor.execute(f"""
+            SELECT {CUE_EVENT_COLUMNS}
+            FROM public.cue_events
+            WHERE user_id = %s
+            ORDER BY created_at, id
+        """, (USER_ID,))
+        return cursor.fetchall()
